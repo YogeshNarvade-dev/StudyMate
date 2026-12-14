@@ -195,6 +195,16 @@ h1, h2, h3, p { margin-top: 0; }
 .management-stat strong { color: #203428; font-family: Georgia, serif; font-size: 32px; }
 .management-table-wrap { overflow-x: auto; padding: 23px; }
 .management-table-wrap h2 { margin: 0 0 15px; color: #203428; font-family: Georgia, serif; font-size: 22px; }
+.management-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.management-section-heading h2 { margin-bottom: 15px; }
+.management-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 12px 0; }
+.management-toolbar input, .management-toolbar select, .compact-select select { min-height: 38px; padding: 8px 10px; border: 1px solid #e2e7dc; border-radius: 8px; background: #fff; color: #34463a; font: inherit; }
+.management-toolbar input { flex: 1 1 250px; }
+.management-toolbar select { flex: 0 1 auto; }
+.compact-select { display: inline-flex; align-items: center; gap: 7px; color: #788278; font-size: 11px; white-space: nowrap; }
+.management-pagination, .management-pagination > div { display: flex; align-items: center; gap: 10px; }
+.management-pagination { justify-content: space-between; padding-top: 14px; color: #788278; font-size: 11px; }
+.management-pagination button:disabled { opacity: .45; cursor: not-allowed; }
 .management-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .management-table th, .management-table td { padding: 12px 10px; border-bottom: 1px solid #edf0eb; text-align: left; }
 .management-table th { color: #788278; font-size: 10px; font-weight: 600; text-transform: uppercase; }
