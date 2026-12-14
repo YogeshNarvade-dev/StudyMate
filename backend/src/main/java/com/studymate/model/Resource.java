@@ -38,6 +38,8 @@ public class Resource {
     @Column(nullable = false)
     private LocalDateTime uploadedAt = LocalDateTime.now();
     private long downloadCount = 0;
+    @Column(nullable = false, columnDefinition = "boolean default false")
+    private boolean hidden = false;
 
     public Resource() {}
     public Long getId() { return id; }
@@ -55,6 +57,7 @@ public class Resource {
     public User getUploadedBy() { return uploadedBy; }
     public LocalDateTime getUploadedAt() { return uploadedAt; }
     public long getDownloadCount() { return downloadCount; }
+    public boolean isHidden() { return hidden; }
     public void setTitle(String v) { title = v; }
     public void setDescription(String v) { description = v; }
     public void setCourse(String v) { course = v; }
@@ -68,5 +71,6 @@ public class Resource {
     public void setExternalUrl(String v) { externalUrl = v; }
     public void setUploadedBy(User v) { uploadedBy = v; }
     public void setUploadedAt(LocalDateTime v) { uploadedAt = v; }
+    public void setHidden(boolean v) { hidden = v; }
     public void incrementDownloadCount() { downloadCount++; }
 }

@@ -4,6 +4,7 @@ import com.studymate.dto.ResourceRequestDtos.CreateRequest;
 import com.studymate.dto.ResourceRequestDtos.ResourceRequestResponse;
 import com.studymate.dto.ResourceRequestDtos.StatusUpdate;
 import com.studymate.service.ResourceRequestService;
+import com.studymate.service.AuditLogService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -17,7 +18,10 @@ import java.util.List;
 @RequestMapping("/api/resource-requests")
 public class ResourceRequestController {
     private final ResourceRequestService service;
-    public ResourceRequestController(ResourceRequestService service) { this.service = service; }
+    private final AuditLogService audit;
+    public ResourceRequestController(ResourceRequestService service, AuditLogService audit) {
+        this.service = service; this.audit = audit;
+    }
 
     @GetMapping
     public List<ResourceRequestResponse> list(@RequestParam(required = false) String query,
@@ -46,11 +50,20 @@ public class ResourceRequestController {
         return ResponseEntity.noContent().build();
     }
 
+    @PatchMapping("/{id}/close")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<Void> closeOwnRequest(@PathVariable Long id, Authentication auth) {
+        service.closeOwnRequest(id, auth);
+        return ResponseEntity.noContent().build();
+    }
+
     @PatchMapping("/{id}/status")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<Void> updateStatus(@PathVariable Long id,
-            @Valid @RequestBody StatusUpdate status) {
+            @Valid @RequestBody StatusUpdate status, Authentication auth) {
         service.updateStatus(id, status.status());
+        audit.record(auth, "REQUEST_STATUS_CHANGED", "RESOURCE_REQUEST", id,
+            "Changed resource request " + id + " status to " + status.status().name());
         return ResponseEntity.noContent().build();
     }
 }

@@ -1,5 +1,6 @@
 import { useDeferredValue, useEffect, useMemo, useState } from 'react'
 import { api, messageFrom } from './api.js'
+import Admin from './pages/Admin.jsx'
 
 const resourceTypes = [
   ['PDF', 'PDF notes'],
@@ -10,7 +11,16 @@ const resourceTypes = [
   ['COURSE', 'Course material'],
   ['PRACTICE_MATERIAL', 'Practice material'],
 ]
+const roleLabels = { STUDENT: 'Student', ADMIN: 'Admin' }
 
+const reportReasons = [
+  ['SPAM', 'Spam or duplicate resource'],
+  ['MISLEADING', 'Incorrect or misleading information'],
+  ['BROKEN', 'Broken or unreadable file'],
+  ['COPYRIGHT', 'Copyright or permission concern'],
+  ['INAPPROPRIATE', 'Inappropriate or harmful content'],
+  ['OTHER', 'Other (write a custom report)'],
+]
 const emptyRequest = { title: '', description: '', course: '', semester: '', subject: '' }
 
 function loadSession() {
@@ -19,10 +29,19 @@ function loadSession() {
 
 function App() {
   const [session, setSession] = useState(loadSession)
-  const [view, setView] = useState('discover')
+  const [view, setView] = useState(() => {
+    const params = new URLSearchParams(window.location.search)
+    return params.has('reset') ? 'auth' : 'discover'
+  })
+  const [managementKey, setManagementKey] = useState(0)
   const [libraryView, setLibraryView] = useState('uploads')
   const [query, setQuery] = useState('')
   const [typeFilter, setTypeFilter] = useState('')
+  const [courseFilter, setCourseFilter] = useState('')
+  const [semesterFilter, setSemesterFilter] = useState('')
+  const [subjectFilter, setSubjectFilter] = useState('')
+  const [categoryFilter, setCategoryFilter] = useState('')
+  const [resourceSort, setResourceSort] = useState('relevance')
   const [resources, setResources] = useState([])
   const [requests, setRequests] = useState([])
   const [loading, setLoading] = useState(false)
@@ -30,6 +49,7 @@ function App() {
   const [notice, setNotice] = useState('')
   const [refreshKey, setRefreshKey] = useState(0)
   const deferredQuery = useDeferredValue(query)
+  const canManage = session?.role === 'ADMIN'
   const isAdmin = session?.role === 'ADMIN'
 
   useEffect(() => {
@@ -74,6 +94,10 @@ function App() {
     setError('')
     setQuery('')
     setTypeFilter('')
+    setCourseFilter('')
+    setSemesterFilter('')
+    setSubjectFilter('')
+    setCategoryFilter('')
     setView(next)
   }
 
@@ -105,11 +129,12 @@ function App() {
           <button className={view === 'requests' ? 'nav-link active' : 'nav-link'} onClick={() => switchView('requests')}>Requests</button>
           {session && <button className={view === 'upload' ? 'nav-link active' : 'nav-link'} onClick={() => switchView('upload')}>Share a resource</button>}
           {session && <button className={view === 'library' ? 'nav-link active' : 'nav-link'} onClick={() => switchView('library')}>My library</button>}
+          {canManage && <button className={view === 'management' ? 'nav-link active' : 'nav-link'} onClick={() => switchView('management')}>Management</button>}
         </nav>
         <div className="account-area">
           {session ? (
             <>
-              <span className="user-greeting"><span className="avatar">{session.name?.slice(0, 1).toUpperCase()}</span><span>{session.name?.split(' ')[0]}</span></span>
+              <span className="user-greeting"><span className="avatar">{session.name?.slice(0, 1).toUpperCase()}</span><span className="user-name">{session.name?.split(' ')[0]}</span><span className={`role-tag role-${session.role?.toLowerCase()}`}>{roleLabels[session.role] || 'Student'}</span></span>
               <button className="button button-quiet button-small" onClick={signOut}>Sign out</button>
             </>
           ) : <button className="button button-dark button-small" onClick={() => switchView('auth')}>Sign in</button>}
@@ -122,12 +147,15 @@ function App() {
 
         {view === 'discover' && <DiscoverView
           resources={resources} loading={loading} query={query} setQuery={setQuery}
-          typeFilter={typeFilter} setTypeFilter={setTypeFilter} session={session} isAdmin={isAdmin}
+          typeFilter={typeFilter} setTypeFilter={setTypeFilter} resourceSort={resourceSort} setResourceSort={setResourceSort}
+          courseFilter={courseFilter} setCourseFilter={setCourseFilter} semesterFilter={semesterFilter} setSemesterFilter={setSemesterFilter}
+          subjectFilter={subjectFilter} setSubjectFilter={setSubjectFilter} categoryFilter={categoryFilter} setCategoryFilter={setCategoryFilter}
+          session={session} isAdmin={isAdmin}
           onSignIn={() => switchView('auth')} onAction={runAction} onRefresh={() => setRefreshKey((key) => key + 1)}
         />}
         {view === 'requests' && <RequestsView
           requests={requests} loading={loading} query={query} setQuery={setQuery} session={session}
-          isAdmin={isAdmin} onSignIn={() => switchView('auth')} onAction={runAction}
+          isAdmin={canManage} onSignIn={() => switchView('auth')} onAction={runAction}
         />}
         {view === 'upload' && session && <UploadView onDone={(resource) => {
           announce(`“${resource.title}” is now in the library.`)
@@ -140,6 +168,7 @@ function App() {
           session={session} isAdmin={isAdmin} onAction={runAction} onSignIn={() => switchView('auth')}
           onRefresh={() => setRefreshKey((key) => key + 1)} onUpload={() => switchView('upload')}
         />}
+        {view === 'management' && canManage && <Admin isAdmin={isAdmin} currentUserId={session.id} refreshKey={managementKey} onRoleUpdated={() => setManagementKey((key) => key + 1)} />}
         {view === 'auth' && <AuthView onSuccess={(user) => {
           localStorage.setItem('studymate-session', JSON.stringify(user))
           setSession(user)
@@ -153,7 +182,36 @@ function App() {
   )
 }
 
-function DiscoverView({ resources, loading, query, setQuery, typeFilter, setTypeFilter, session, isAdmin, onSignIn, onAction, onRefresh }) {
+function DiscoverView({ resources, loading, query, setQuery, typeFilter, setTypeFilter, resourceSort, setResourceSort,
+  courseFilter, setCourseFilter, semesterFilter, setSemesterFilter, subjectFilter, setSubjectFilter, categoryFilter, setCategoryFilter,
+  session, isAdmin, onSignIn, onAction, onRefresh }) {
+  const filterOptions = useMemo(() => ({
+    course: [...new Set(resources.map((item) => item.course).filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })),
+    semester: [...new Set(resources.map((item) => item.semester).filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })),
+    subject: [...new Set(resources.map((item) => item.subject).filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })),
+    category: [...new Set(resources.map((item) => item.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })),
+  }), [resources])
+  const visibleResources = useMemo(() => resources.filter((item) =>
+    (!courseFilter || item.course === courseFilter) && (!semesterFilter || item.semester === semesterFilter) &&
+    (!subjectFilter || item.subject === subjectFilter) && (!categoryFilter || item.category === categoryFilter)),
+  [resources, courseFilter, semesterFilter, subjectFilter, categoryFilter])
+  const sortedResources = useMemo(() => {
+    const sorted = [...visibleResources]
+    const byNewest = (a, b) => new Date(b.uploadedAt) - new Date(a.uploadedAt) || b.id - a.id
+    if (resourceSort === 'course') sorted.sort((a, b) => a.course.localeCompare(b.course, undefined, { numeric: true, sensitivity: 'base' }) || byNewest(a, b))
+    else if (resourceSort === 'semester') sorted.sort((a, b) => a.semester.localeCompare(b.semester, undefined, { numeric: true, sensitivity: 'base' }) || byNewest(a, b))
+    else if (resourceSort === 'subject') sorted.sort((a, b) => a.subject.localeCompare(b.subject, undefined, { numeric: true, sensitivity: 'base' }) || byNewest(a, b))
+    else if (resourceSort === 'downloads') sorted.sort((a, b) => b.downloadCount - a.downloadCount || byNewest(a, b))
+    else if (resourceSort === 'rating') sorted.sort((a, b) => b.averageRating - a.averageRating || b.ratingCount - a.ratingCount || byNewest(a, b))
+    else if (resourceSort === 'relevance') sorted.sort((a, b) => (b.averageRating * Math.log1p(b.ratingCount) + Math.log1p(b.downloadCount)) - (a.averageRating * Math.log1p(a.ratingCount) + Math.log1p(a.downloadCount)) || byNewest(a, b))
+    else sorted.sort(byNewest)
+    return sorted
+  }, [visibleResources, resourceSort])
+  const clearFilters = () => { setCourseFilter(''); setSemesterFilter(''); setSubjectFilter(''); setCategoryFilter('') }
+  const activeFilters = [
+    ['Course', courseFilter, setCourseFilter], ['Semester', semesterFilter, setSemesterFilter],
+    ['Subject', subjectFilter, setSubjectFilter], ['Category', categoryFilter, setCategoryFilter],
+  ].filter(([, value]) => value)
   return <>
     <section className="hero">
       <div className="hero-copy">
@@ -179,19 +237,30 @@ function DiscoverView({ resources, loading, query, setQuery, typeFilter, setType
     <section className="content-section" id="resource-library">
       <div className="section-heading">
         <div><div className="eyebrow eyebrow-muted">THE STUDY LIBRARY</div><h2>Find your next <em>aha.</em></h2><p>Useful material, shared by students who have been there.</p></div>
-        <span className="resource-total"><b>{resources.length}</b> {resources.length === 1 ? 'resource' : 'resources'}</span>
+        <span className="resource-total"><b>{visibleResources.length}</b> {visibleResources.length === 1 ? 'resource' : 'resources'}</span>
       </div>
       <div className="filter-row">
-        <label className="search-box"><i className="bi bi-search" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search a topic, subject or course" /></label>
-        <label className="select-wrap"><span className="sr-only">Filter by material type</span><select value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)}><option value="">All material</option>{resourceTypes.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select><i className="bi bi-chevron-down" /></label>
+        <label className="search-filter"><span>Search library</span><span className="search-box"><i className="bi bi-search" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Topic, subject or course" /></span></label>
+        <label className="select-filter"><span>Material type</span><span className="select-wrap"><select value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)}><option value="">All material</option>{resourceTypes.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select><i className="bi bi-chevron-down" /></span></label>
+        <label className="select-filter"><span>Sort by</span><span className="select-wrap"><select value={resourceSort} onChange={(event) => setResourceSort(event.target.value)}><option value="relevance">Most relevant</option><option value="newest">Most recent</option><option value="rating">Top rated</option><option value="downloads">Most downloaded</option></select><i className="bi bi-chevron-down" /></span></label>
+        <div className="filter-divider" />
+        <label className="select-filter detail-filter"><span>Course</span><span className="select-wrap"><select value={courseFilter} onChange={(event) => setCourseFilter(event.target.value)}><option value="">Any course</option>{filterOptions.course.map((value) => <option key={value}>{value}</option>)}</select><i className="bi bi-chevron-down" /></span></label>
+        <label className="select-filter detail-filter"><span>Semester</span><span className="select-wrap"><select value={semesterFilter} onChange={(event) => setSemesterFilter(event.target.value)}><option value="">Any semester</option>{filterOptions.semester.map((value) => <option key={value}>{value}</option>)}</select><i className="bi bi-chevron-down" /></span></label>
+        <label className="select-filter detail-filter"><span>Subject</span><span className="select-wrap"><select value={subjectFilter} onChange={(event) => setSubjectFilter(event.target.value)}><option value="">Any subject</option>{filterOptions.subject.map((value) => <option key={value}>{value}</option>)}</select><i className="bi bi-chevron-down" /></span></label>
+        <label className="select-filter detail-filter"><span>Category</span><span className="select-wrap"><select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}><option value="">Any category</option>{filterOptions.category.map((value) => <option key={value}>{value}</option>)}</select><i className="bi bi-chevron-down" /></span></label>
+        {(activeFilters.length > 0 || query || typeFilter) && <div className="active-filter-row"><span><i className="bi bi-funnel" /> Active filters</span>{query && <span className="filter-chip">Search: {query}<button aria-label="Clear search filter" onClick={() => setQuery('')}>×</button></span>}{typeFilter && <span className="filter-chip">Type: {resourceTypes.find(([value]) => value === typeFilter)?.[1] || typeFilter}<button aria-label="Clear type filter" onClick={() => setTypeFilter('')}>×</button></span>}{activeFilters.map(([label, value, clear]) => <span className="filter-chip" key={label}>{label}: {value}<button aria-label={`Clear ${label.toLowerCase()} filter`} onClick={() => clear('')}>×</button></span>)}<button className="clear-filter-button" onClick={() => { clearFilters(); setQuery(''); setTypeFilter('') }}>Clear all</button></div>}
       </div>
-      {loading ? <LoadingState /> : resources.length ? <div className="resource-grid">{resources.map((resource) => <ResourceCard key={resource.id} resource={resource} session={session} isAdmin={isAdmin} onSignIn={onSignIn} onAction={onAction} onRefresh={onRefresh} />)}</div> : <EmptyState icon="bi-journal-x" title="No resources found yet" detail="Try another search, or be the first to share something helpful." />}
+      {loading ? <LoadingState /> : sortedResources.length ? <div className="resource-grid">{sortedResources.map((resource) => <ResourceCard key={resource.id} resource={resource} session={session} isAdmin={isAdmin} onSignIn={onSignIn} onAction={onAction} onRefresh={onRefresh} />)}</div> : <EmptyState icon="bi-journal-x" title="No resources found yet" detail="Try another search, or be the first to share something helpful." />}
     </section>
   </>
 }
 
 function ResourceCard({ resource, session, isAdmin, onSignIn, onAction, onRefresh }) {
   const [busy, setBusy] = useState(false)
+  const [reportOpen, setReportOpen] = useState(false)
+  const [reportType, setReportType] = useState('')
+  const [customReport, setCustomReport] = useState('')
+  const [reportSubmitting, setReportSubmitting] = useState(false)
   const bookmarked = resource.bookmarkedByMe
   const myRating = resource.myRating || 0
   const typeLabel = resourceTypes.find(([value]) => value === resource.resourceType)?.[1] || 'Study resource'
@@ -226,8 +295,34 @@ function ResourceCard({ resource, session, isAdmin, onSignIn, onAction, onRefres
     <div className="card-actions">
       {resource.externalUrl ? <a className="button button-dark button-small" href={resource.externalUrl} target="_blank" rel="noreferrer">Open link <i className="bi bi-box-arrow-up-right" /></a> : <button className="button button-dark button-small" disabled={!resource.downloadAvailable || busy} onClick={download}>Download <i className="bi bi-download" /></button>}
       <button className={bookmarked ? 'icon-button saved' : 'icon-button'} title={bookmarked ? 'Remove bookmark' : 'Save resource'} aria-label={bookmarked ? 'Remove bookmark' : 'Save resource'} onClick={() => session ? invoke(() => api({ method: bookmarked ? 'delete' : 'post', url: `/resources/${resource.id}/bookmark` }), bookmarked ? 'Removed from your library.' : 'Saved to your library.') : onSignIn()}><i className={`bi ${bookmarked ? 'bi-bookmark-heart-fill' : 'bi-bookmark'}`} /></button>
+      {session && <button className="icon-button" title="Report resource" aria-label="Report resource" onClick={() => setReportOpen((open) => !open)}><i className="bi bi-flag" /></button>}
       {canDelete && <button className="icon-button danger-icon" title="Delete resource" aria-label="Delete resource" onClick={() => { if (window.confirm('Delete this resource?')) invoke(() => api.delete(`/resources/${resource.id}`), 'Resource deleted.') }}><i className="bi bi-trash3" /></button>}
     </div>
+    {reportOpen && <form className="resource-report-form" onSubmit={async (event) => {
+      event.preventDefault()
+      const selectedReason = reportReasons.find(([value]) => value === reportType)?.[1]
+      const reason = reportType === 'OTHER' ? `Other: ${customReport.trim()}` : selectedReason
+      if (!reason) return
+      setReportSubmitting(true)
+      try {
+        await api.post(`/resources/${resource.id}/report`, { reason })
+        onAction(async () => {}, 'Report sent to the admins for review.')
+        setReportOpen(false)
+        setReportType('')
+        setCustomReport('')
+      } catch (error) { window.alert(messageFrom(error)) } finally { setReportSubmitting(false) }
+    }}>
+      <label className="field-label">Why are you reporting this resource?
+        <select value={reportType} onChange={(event) => setReportType(event.target.value)} required>
+          <option value="">Choose a reason</option>
+          {reportReasons.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </label>
+      {reportType === 'OTHER' && <label className="field-label">Custom report
+        <textarea value={customReport} onChange={(event) => setCustomReport(event.target.value)} maxLength={990} required placeholder="Describe the issue for the admins" />
+      </label>}
+      <div className="report-form-actions"><button type="button" className="button button-outline button-small" onClick={() => setReportOpen(false)}>Cancel</button><button className="button button-dark button-small" disabled={reportSubmitting || !reportType || (reportType === 'OTHER' && !customReport.trim())}>{reportSubmitting ? 'Sending…' : 'Send report'}</button></div>
+    </form>}
     <div className="rate-resource" aria-label="Rate this resource">{session ? <><span>Your rating</span>{[1, 2, 3, 4, 5].map((rating) => <button key={rating} title={`Rate ${rating} out of 5`} className={rating <= myRating ? 'rate-star active' : 'rate-star'} onClick={() => invoke(() => api.put(`/resources/${resource.id}/rating`, { rating }), 'Thanks for rating this resource.')}><i className={`bi ${rating <= myRating ? 'bi-star-fill' : 'bi-star'}`} /></button>)}</> : <button className="text-button" onClick={onSignIn}>Sign in to rate</button>}</div>
   </article>
 }
@@ -262,6 +357,7 @@ function RequestsView({ requests, loading, query, setQuery, session, isAdmin, on
     {loading ? <LoadingState /> : requests.length ? <div className="request-list">{requests.map((request) => <article className="request-card" key={request.id}>
       <div className="request-vote"><button className={request.upvotedByMe ? 'vote-button voted' : 'vote-button'} aria-label={request.upvotedByMe ? 'Remove upvote' : 'Upvote request'} onClick={() => session ? onAction(() => api({ method: request.upvotedByMe ? 'delete' : 'put', url: `/resource-requests/${request.id}/upvote` })) : onSignIn()}><i className="bi bi-caret-up-fill" /></button><b>{request.upvoteCount}</b><small>votes</small></div>
       <div className="request-content"><div className="request-title-row"><h3>{request.title}</h3><span className={`status-pill status-${request.status.toLowerCase()}`}><span />{statusLabels[request.status]}</span></div><div className="resource-tags"><span>{request.course}</span><span>{request.subject}</span>{request.semester && <span>{request.semester}</span>}</div><p>{request.description || 'No additional details.'}</p><div className="resource-meta"><span><i className="bi bi-person-circle" /> {request.requestedByName}</span><span><i className="bi bi-calendar3" /> {formatDate(request.createdAt)}</span></div></div>
+      {session?.id === request.requestedById && request.status === 'OPEN' && <button className="button button-outline button-small" onClick={() => onAction(() => api.patch(`/resource-requests/${request.id}/close`), 'Your request is closed.')}>Close my request</button>}
       {isAdmin && <label className="status-select"><span>Update status</span><select value={request.status} onChange={(event) => onAction(() => api.patch(`/resource-requests/${request.id}/status`, { status: event.target.value }), 'Request status updated.')}><option value="OPEN">Open</option><option value="IN_PROGRESS">In progress</option><option value="FULFILLED">Fulfilled</option><option value="CANCELLED">Closed</option></select></label>}
     </article>)}</div> : <EmptyState icon="bi-chat-square-heart" title="No requests here yet" detail="Ask for a resource that would make your next study session easier." />}
   </section>
@@ -308,30 +404,49 @@ function LibraryView({ resources, loading, libraryView, setLibraryView, session,
 }
 
 function AuthView({ onSuccess, onError }) {
-  const [register, setRegister] = useState(false)
+  const params = new URLSearchParams(window.location.search)
+  const resetToken = params.get('reset')
+  const [mode, setMode] = useState(resetToken ? 'reset' : 'login')
   const [form, setForm] = useState({ name: '', email: '', password: '' })
+  const [status, setStatus] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const submit = async (event) => {
     event.preventDefault()
     onError('')
     setSubmitting(true)
     try {
-      const { data } = await api.post(register ? '/auth/register' : '/auth/login', form)
-      onSuccess(data)
+      if (mode === 'login' || mode === 'register') {
+        const { data } = await api.post(mode === 'register' ? '/auth/register' : '/auth/login', form)
+        onSuccess(data)
+      } else if (mode === 'forgot') {
+        const { data } = await api.post('/auth/forgot-password', { email: form.email })
+        setStatus(data.message)
+        setMode('login')
+      } else if (mode === 'reset') {
+        const { data } = await api.post('/auth/reset-password', { token: resetToken, password: form.password })
+        setStatus(data.message)
+        window.history.replaceState({}, '', window.location.pathname)
+        setMode('login')
+      }
     } catch (error) { onError(messageFrom(error)) } finally { setSubmitting(false) }
   }
+  const register = mode === 'register'
+  const isPasswordMode = mode === 'login' || mode === 'register' || mode === 'reset'
+  const heading = { login: 'Good to have you back.', register: 'Create your account', forgot: 'Reset your password', reset: 'Choose a new password' }[mode]
+  const submitLabel = { login: 'Sign in', register: 'Create account', forgot: 'Send reset link', reset: 'Save new password' }[mode]
   return <section className="auth-layout">
     <div className="auth-aside"><div className="eyebrow"><span className="eyebrow-dot" /> YOUR COMMUNITY STARTS HERE</div><h1>Small acts of<br /><em>sharing.</em><br />Big moments of learning.</h1><p>Find answers in shared notes, ask for what you need and help the next student get there faster.</p><div className="auth-points"><span><i className="bi bi-search-heart" /> Find what helps</span><span><i className="bi bi-bookmark-heart" /> Keep what matters</span><span><i className="bi bi-send-heart" /> Share it forward</span></div></div>
-    <form className="auth-card" onSubmit={submit}><div className="auth-card-icon"><i className="bi bi-person-heart" /></div><div className="eyebrow eyebrow-muted">{register ? 'JOIN STUDYMATE' : 'WELCOME BACK'}</div><h2>{register ? 'Create your account' : 'Good to have you back.'}</h2><p>{register ? 'A shared library starts with you.' : 'Pick up where your study group left off.'}</p>
+    <form className="auth-card" onSubmit={submit}><div className="auth-card-icon"><i className="bi bi-person-heart" /></div><div className="eyebrow eyebrow-muted">{register ? 'JOIN STUDYMATE' : mode === 'login' ? 'WELCOME BACK' : 'ACCOUNT SECURITY'}</div><h2>{heading}</h2><p>{register ? 'A shared library starts with you.' : mode === 'login' ? 'Pick up where your study group left off.' : 'Follow the instructions to secure your account.'}</p>
+      {status && <div className="notice" role="status">{status}</div>}
       {register && <Field label="Your name" value={form.name} onChange={(value) => setForm({ ...form, name: value })} required maxLength={100} placeholder="How classmates know you" />}
-      <Field label="Email address" value={form.email} onChange={(value) => setForm({ ...form, email: value })} type="email" required maxLength={150} placeholder="you@school.edu" />
-      <Field label="Password" value={form.password} onChange={(value) => setForm({ ...form, password: value })} type="password" required minLength={register ? 8 : undefined} maxLength={72} placeholder={register ? 'At least 8 characters' : 'Your password'} />
-      <button className="button button-dark auth-submit" disabled={submitting}>{submitting ? 'One moment…' : register ? 'Create account' : 'Sign in'} <i className="bi bi-arrow-up-right" /></button>
-      <div className="auth-switch">{register ? 'Already part of StudyMate?' : 'New to StudyMate?'} <button type="button" className="text-button" onClick={() => { setRegister(!register); onError('') }}>{register ? 'Sign in' : 'Create an account'}</button></div>
+      {['login', 'register', 'forgot'].includes(mode) && <Field label="Email address" value={form.email} onChange={(value) => setForm({ ...form, email: value })} type="email" required maxLength={150} placeholder="you@school.edu" />}
+      {isPasswordMode && <Field label={mode === 'reset' ? 'New password' : 'Password'} value={form.password} onChange={(value) => setForm({ ...form, password: value })} type="password" required minLength={mode === 'login' ? undefined : 8} maxLength={72} placeholder={mode === 'login' ? 'Your password' : 'At least 8 characters'} />}
+      <button className="button button-dark auth-submit" disabled={submitting}>{submitting ? 'One moment…' : submitLabel} <i className="bi bi-arrow-up-right" /></button>
+      {mode === 'login' && <div className="auth-switch"><button type="button" className="text-button" onClick={() => { setMode('forgot'); setStatus('') }}>Forgot password?</button></div>}
+      <div className="auth-switch">{mode === 'register' ? 'Already part of StudyMate?' : mode === 'login' ? 'New to StudyMate?' : 'Return to sign in?'} <button type="button" className="text-button" onClick={() => { setMode(mode === 'register' ? 'login' : 'register'); setStatus(''); onError('') }}>{mode === 'register' || mode !== 'login' ? 'Sign in' : 'Create an account'}</button></div>
     </form>
   </section>
 }
-
 function Field({ label, value, onChange, type = 'text', required, maxLength, minLength, placeholder }) {
   return <label className="field-label">{label}<input type={type} value={value} onChange={(event) => onChange(event.target.value)} required={required} maxLength={maxLength} minLength={minLength} placeholder={placeholder} /></label>
 }

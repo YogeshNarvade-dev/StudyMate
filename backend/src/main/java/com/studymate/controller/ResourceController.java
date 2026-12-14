@@ -4,6 +4,8 @@ import com.studymate.dto.RatingRequest;
 import com.studymate.dto.ResourceResponse;
 import com.studymate.model.ResourceType;
 import com.studymate.service.ResourceService;
+import com.studymate.service.ModerationService;
+import com.studymate.service.AuditLogService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -26,7 +28,11 @@ import java.util.List;
 @Validated
 public class ResourceController {
     private final ResourceService service;
-    public ResourceController(ResourceService service) { this.service = service; }
+    private final ModerationService moderation;
+    private final AuditLogService audit;
+    public ResourceController(ResourceService service, ModerationService moderation, AuditLogService audit) {
+        this.service = service; this.moderation = moderation; this.audit = audit;
+    }
 
     @GetMapping
     public List<ResourceResponse> search(@RequestParam(required = false) String query,
@@ -68,8 +74,8 @@ public class ResourceController {
     }
 
     @GetMapping("/{id}/download")
-    public ResponseEntity<Resource> download(@PathVariable Long id) throws IOException {
-        var entity = service.getEntity(id);
+    public ResponseEntity<Resource> download(@PathVariable Long id, Authentication auth) throws IOException {
+        var entity = service.getVisibleEntity(id, auth);
         Path path = service.getFile(entity);
         service.incrementDownload(entity);
         Resource file = new UrlResource(path.toUri());
@@ -111,12 +117,23 @@ public class ResourceController {
         return ResponseEntity.noContent().build();
     }
 
+    @PostMapping("/{id}/report")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<Void> report(@PathVariable Long id, @Valid @RequestBody ReportRequest request,
+            Authentication auth) {
+        moderation.report(id, request.reason(), auth);
+        return ResponseEntity.noContent().build();
+    }
+
     @DeleteMapping("/{id}")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<Void> delete(@PathVariable Long id, Authentication auth) {
-        boolean admin = auth.getAuthorities().stream().map(GrantedAuthority::getAuthority)
-            .anyMatch("ROLE_ADMIN"::equals);
-        service.delete(id, auth, admin);
+        var roleNames = auth.getAuthorities().stream().map(GrantedAuthority::getAuthority).toList();
+        boolean privileged = roleNames.contains("ROLE_ADMIN");
+        service.delete(id, auth, privileged);
+        if (privileged) audit.record(auth, "RESOURCE_DELETED", "RESOURCE", id, "Deleted resource " + id);
         return ResponseEntity.noContent().build();
     }
+
+    public record ReportRequest(@NotBlank @Size(max = 1000) String reason) {}
 }

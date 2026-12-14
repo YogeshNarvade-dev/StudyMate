@@ -4,6 +4,11 @@ backend-build.log
 *.log
 frontend/node_modules/
 frontend/dist/
+launcher/bin/
+launcher/obj/
+launcher/publish/
+launcher/.appdata/
+launcher/.dotnet-home/
 .env
 .DS_Store
 .idea/

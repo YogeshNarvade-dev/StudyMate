@@ -75,6 +75,18 @@ public class ResourceRequestService {
         requests.save(request);
     }
 
+    @Transactional
+    public void closeOwnRequest(Long id, Authentication auth) {
+        User user = requireUser(auth);
+        ResourceRequest request = get(id);
+        if (!request.getRequestedBy().getId().equals(user.getId()))
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You can close only your own requests");
+        if (request.getStatus() != ResourceRequestStatus.OPEN)
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Only open requests can be closed");
+        request.setStatus(ResourceRequestStatus.CANCELLED);
+        requests.save(request);
+    }
+
     private ResourceRequest get(Long id) {
         return requests.findById(id)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Resource request not found"));

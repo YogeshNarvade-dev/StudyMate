@@ -12,6 +12,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
+import org.apache.tika.Tika;
+import org.apache.tika.metadata.Metadata;
+import org.apache.tika.metadata.TikaCoreProperties;
 
 import java.io.IOException;
 import java.net.URI;
@@ -38,6 +41,7 @@ public class ResourceService {
     private final ResourceRatingRepository ratings;
     private final Path uploadPath;
     private final long maxFileSize;
+    private final Tika tika = new Tika();
 
     public ResourceService(ResourceRepository resources, UserRepository users,
             ResourceBookmarkRepository bookmarks, ResourceRatingRepository ratings,
@@ -73,6 +77,8 @@ public class ResourceService {
             spec = spec.and((r, q, cb) -> cb.equal(cb.lower(r.get("category")), category.trim().toLowerCase(Locale.ROOT)));
         if (type != null)
             spec = spec.and((r, q, cb) -> cb.equal(r.get("resourceType"), type));
+        if (!canModerate(auth))
+            spec = spec.and((r, q, cb) -> cb.isFalse(r.get("hidden")));
         return resources.findAll(spec, Sort.by(Sort.Direction.DESC, "uploadedAt"))
             .stream().map(resource -> toResponse(resource, auth)).toList();
     }
@@ -81,12 +87,14 @@ public class ResourceService {
         User user = currentUser(auth);
         return resources.findAll((root, query, cb) -> cb.equal(root.get("uploadedBy"), user),
             Sort.by(Sort.Direction.DESC, "uploadedAt"))
-            .stream().map(resource -> toResponse(resource, auth)).toList();
+            .stream().filter(resource -> canModerate(auth) || !resource.isHidden())
+            .map(resource -> toResponse(resource, auth)).toList();
     }
 
     public List<ResourceResponse> myBookmarks(Authentication auth) {
         User user = currentUser(auth);
         return bookmarks.findAllByUser_IdOrderByCreatedAtDesc(user.getId()).stream()
+            .filter(bookmark -> canModerate(auth) || !bookmark.getResource().isHidden())
             .map(bookmark -> toResponse(bookmark.getResource(), auth)).toList();
     }
 
@@ -140,18 +148,34 @@ public class ResourceService {
                     && !contentType.equalsIgnoreCase("application/octet-stream"))
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The file type does not match its filename");
 
-            String stored = UUID.randomUUID() + extension;
-            destination = uploadPath.resolve(stored).normalize();
-            if (!destination.startsWith(uploadPath))
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid filename");
+            Path staging = null;
             try {
-                file.transferTo(destination);
+                staging = Files.createTempFile(uploadPath, ".upload-", ".tmp");
+                file.transferTo(staging);
+                Metadata metadata = new Metadata();
+                metadata.set(TikaCoreProperties.RESOURCE_NAME_KEY, original);
+                String detected;
+                try (var stagedInput = Files.newInputStream(staging)) {
+                    detected = tika.detect(stagedInput, metadata);
+                }
+                if (!matchesFileType(extension, detected))
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The file content does not match its filename");
+                String stored = UUID.randomUUID() + extension;
+                destination = uploadPath.resolve(stored).normalize();
+                if (!destination.startsWith(uploadPath))
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid filename");
+                Files.move(staging, destination);
+                staging = null;
+                resource.setStoredFilename(stored);
+                resource.setOriginalFilename(original);
+                resource.setFileSize(Files.size(destination));
+            } catch (ResponseStatusException ex) {
+                throw ex;
             } catch (IOException ex) {
-                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Could not save file");
+                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Could not safely process file");
+            } finally {
+                if (staging != null) try { Files.deleteIfExists(staging); } catch (IOException ignored) {}
             }
-            resource.setStoredFilename(stored);
-            resource.setOriginalFilename(original);
-            resource.setFileSize(file.getSize());
         }
 
         try {
@@ -169,8 +193,15 @@ public class ResourceService {
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Resource not found"));
     }
 
+    public Resource getVisibleEntity(Long id, Authentication auth) {
+        Resource resource = getEntity(id);
+        if (resource.isHidden() && !canModerate(auth))
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Resource not found");
+        return resource;
+    }
+
     public ResourceResponse get(Long id, Authentication auth) {
-        return toResponse(getEntity(id), auth);
+        return toResponse(getVisibleEntity(id, auth), auth);
     }
 
     public Path getFile(Resource resource) {
@@ -190,7 +221,7 @@ public class ResourceService {
 
     @Transactional
     public void delete(Long id, Authentication auth, boolean admin) {
-        Resource resource = getEntity(id);
+        Resource resource = getVisibleEntity(id, auth);
         if (!admin && !resource.getUploadedBy().getEmail().equalsIgnoreCase(auth.getName()))
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You can delete only your own resources");
         Path file = resource.getStoredFilename() == null || resource.getStoredFilename().isBlank()
@@ -205,7 +236,7 @@ public class ResourceService {
 
     @Transactional
     public void bookmark(Long id, Authentication auth) {
-        Resource resource = getEntity(id);
+        Resource resource = getVisibleEntity(id, auth);
         User user = currentUser(auth);
         if (!bookmarks.existsByResource_IdAndUser_Id(id, user.getId()))
             bookmarks.save(new ResourceBookmark(resource, user));
@@ -221,7 +252,7 @@ public class ResourceService {
     public void rate(Long id, int value, Authentication auth) {
         if (value < 1 || value > 5)
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Rating must be between 1 and 5");
-        Resource resource = getEntity(id);
+        Resource resource = getVisibleEntity(id, auth);
         User user = currentUser(auth);
         ResourceRating rating = ratings.findByResource_IdAndUser_Id(id, user.getId())
             .orElseGet(() -> new ResourceRating(resource, user, value));
@@ -258,6 +289,12 @@ public class ResourceService {
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
     }
 
+    private boolean canModerate(Authentication auth) {
+        return auth != null && auth.getAuthorities().stream()
+            .map(org.springframework.security.core.GrantedAuthority::getAuthority)
+            .anyMatch(role -> role.equals("ROLE_ADMIN"));
+    }
+
     private Long userId(Authentication auth) { return currentUser(auth).getId(); }
 
     private static String safeOriginalFilename(String filename) {
@@ -269,6 +306,17 @@ public class ResourceService {
     private static String extensionOf(String filename) {
         int dot = filename.lastIndexOf('.');
         return dot < 0 ? "" : filename.substring(dot).toLowerCase(Locale.ROOT);
+    }
+
+    private static boolean matchesFileType(String extension, String detected) {
+        String expected = ALLOWED_FILE_TYPES.get(extension);
+        if (expected.equals(detected)) return true;
+        return switch (extension) {
+            case ".pptx" -> detected.equals("application/zip") || detected.equals("application/x-tika-ooxml");
+            case ".docx" -> detected.equals("application/zip") || detected.equals("application/x-tika-ooxml");
+            case ".epub" -> detected.equals("application/zip") || detected.equals("application/epub+zip");
+            default -> false;
+        };
     }
 
     private static String blankToNull(String value) {

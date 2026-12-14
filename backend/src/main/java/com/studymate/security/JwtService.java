@@ -21,9 +21,9 @@ public class JwtService {
         this.expirationMs = expirationMs;
     }
 
-    public String generate(String email) {
+    public String generate(String email, int tokenVersion) {
         Date now = new Date();
-        return Jwts.builder().subject(email).issuedAt(now)
+        return Jwts.builder().subject(email).claim("ver", tokenVersion).issuedAt(now)
             .expiration(new Date(now.getTime() + expirationMs))
             .signWith(key).compact();
     }
@@ -33,8 +33,12 @@ public class JwtService {
             .getPayload().getSubject();
     }
 
-    public boolean isValid(String token, String email) {
-        try { return email.equals(extractEmail(token)); }
+    public boolean isValid(String token, String email, int tokenVersion) {
+        try {
+            var payload = Jwts.parser().verifyWith(key).build().parseSignedClaims(token).getPayload();
+            Integer tokenClaim = payload.get("ver", Integer.class);
+            return email.equals(payload.getSubject()) && tokenClaim != null && tokenClaim == tokenVersion;
+        }
         catch (JwtException | IllegalArgumentException ex) { return false; }
     }
 }

@@ -9,15 +9,17 @@ import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
+import com.studymate.repository.UserRepository;
 import java.io.IOException;
 
 @Component
 public class JwtAuthFilter extends OncePerRequestFilter {
     private final JwtService jwt;
     private final UserDetailsService users;
+    private final UserRepository userRepository;
 
-    public JwtAuthFilter(JwtService jwt, UserDetailsService users) {
-        this.jwt = jwt; this.users = users;
+    public JwtAuthFilter(JwtService jwt, UserDetailsService users, UserRepository userRepository) {
+        this.jwt = jwt; this.users = users; this.userRepository = userRepository;
     }
 
     @Override
@@ -30,7 +32,8 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             try {
                 String email = jwt.extractEmail(token);
                 UserDetails details = users.loadUserByUsername(email);
-                if (jwt.isValid(token, details.getUsername())) {
+                var user = userRepository.findByEmailIgnoreCase(email).orElseThrow();
+                if (jwt.isValid(token, details.getUsername(), user.getTokenVersion())) {
                     var auth = new UsernamePasswordAuthenticationToken(
                         details, null, details.getAuthorities());
                     auth.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));

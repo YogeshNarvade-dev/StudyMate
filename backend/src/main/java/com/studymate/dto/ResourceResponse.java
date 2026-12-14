@@ -9,7 +9,7 @@ public record ResourceResponse(
     String subject, String category, ResourceType resourceType, String externalUrl,
     String originalFilename, long fileSize, boolean downloadAvailable,
     Long uploadedById, String uploadedByName, LocalDateTime uploadedAt, long downloadCount,
-    double averageRating, long ratingCount, Integer myRating, boolean bookmarkedByMe
+    double averageRating, long ratingCount, Integer myRating, boolean bookmarkedByMe, boolean hidden
 ) {
     public static ResourceResponse from(Resource r, double averageRating, long ratingCount,
             Integer myRating, boolean bookmarkedByMe) {
@@ -17,6 +17,6 @@ public record ResourceResponse(
             r.getSemester(), r.getSubject(), r.getCategory(), r.getResourceType(), r.getExternalUrl(),
             r.getOriginalFilename(), r.getFileSize(), r.getStoredFilename() != null && !r.getStoredFilename().isBlank(),
             r.getUploadedBy().getId(), r.getUploadedBy().getName(), r.getUploadedAt(),
-            r.getDownloadCount(), averageRating, ratingCount, myRating, bookmarkedByMe);
+            r.getDownloadCount(), averageRating, ratingCount, myRating, bookmarkedByMe, r.isHidden());
     }
 }

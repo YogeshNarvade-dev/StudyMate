@@ -1,0 +1,30 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.dev
+    volumes:
+      - maven_cache:/root/.m2
+    develop:
+      watch:
+        - action: sync+exec
+          path: ./backend/src
+          target: /app/src
+          ignore:
+            - target/
+          exec:
+            command: mvn -q -DskipTests compile
+
+  frontend:
+    develop:
+      watch:
+        - action: sync
+          path: ./frontend/src
+          target: /app/src
+        - action: rebuild
+          path: ./frontend/package.json
+        - action: rebuild
+          path: ./frontend/package-lock.json
+
+volumes:
+  maven_cache:
